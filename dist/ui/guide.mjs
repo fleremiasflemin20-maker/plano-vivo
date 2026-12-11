@@ -235,5 +235,9 @@ try {
 } catch {
   seen = true;
 }
-if (!seen && !document.querySelector('meta[name=python-engine]'))
+if (
+  !seen &&
+  !document.querySelector('meta[name=python-engine]') &&
+  !document.documentElement.classList.contains('solo-ver')
+)
   setTimeout(() => openGuide(false), 900);

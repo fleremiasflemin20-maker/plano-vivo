@@ -30,6 +30,11 @@
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="canonical" href="https://plano-vivo.fleremiasflemin.workers.dev/" />
     <link rel="stylesheet" href="studio.css" />
+    <script>
+      // ?ver=1: modo «solo ver» (recorrido embebido en otras apps, por ejemplo Encaja)
+      if (/[?&]ver=1(&|$)/.test(location.search))
+        document.documentElement.classList.add('solo-ver');
+    </script>
   </head>
   <body>
     <header>
@@ -622,6 +627,11 @@
           <span><i></i><strong id="count">0 paredes</strong><span id="dimensions"></span></span
           ><span>Cómputos preliminares · sin cálculo estructural</span>
         </footer>
+        <div id="verbar" class="verbar" hidden>
+          <span class="mark">▱</span><strong id="verName">Proyecto</strong
+          ><button id="verWalk">Recorrer</button
+          ><a id="verOpen" href="./" target="_blank" rel="noopener">Abrir en Plano Vivo</a>
+        </div>
         <div id="status" role="status" aria-live="polite">
           Explora el ejemplo o sube tu primer plano.
         </div>
