@@ -138,6 +138,8 @@ export function syncHistory() {
 
 let saveTimer;
 export function autosave() {
+  // Solo ver: lo que se muestra es de otra persona; no se guarda en este navegador
+  if (document.documentElement.classList.contains('solo-ver')) return;
   clearTimeout(saveTimer);
   $('saveState').textContent = 'Guardando…';
   const data = project();

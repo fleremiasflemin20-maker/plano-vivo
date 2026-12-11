@@ -1053,3 +1053,71 @@ body.busy .tools {
 #guideLayer.lock {
   pointer-events: auto;
 }
+
+/* Solo ver (?p=…&ver=1): el recorrido 3D a pantalla completa, sin las herramientas del estudio */
+.solo-ver header,
+.solo-ver aside,
+.solo-ver .workspace-top,
+.solo-ver .editorbar,
+.solo-ver .metrics,
+.solo-ver .room-list,
+.solo-ver article > footer,
+.solo-ver #status,
+.solo-ver #buildReport,
+.solo-ver #guideLayer,
+.solo-ver #aiBar,
+.solo-ver .view-actions [data-place],
+.solo-ver #aiRender,
+.solo-ver #walktools {
+  display: none !important;
+}
+.solo-ver main {
+  display: block;
+  height: 100vh;
+}
+.solo-ver article {
+  height: 100vh;
+  padding: 0;
+}
+.verbar {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 8px 8px 16px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 10px 30px rgba(23, 50, 42, 0.25);
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.verbar[hidden] {
+  display: none;
+}
+.verbar strong {
+  max-width: 40vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.verbar button,
+.verbar a {
+  min-height: 40px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 99px;
+  background: #246e4e;
+  color: #fff;
+  font: inherit;
+  font-weight: 700;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+}
+.verbar a {
+  background: transparent;
+  color: #246e4e;
+}

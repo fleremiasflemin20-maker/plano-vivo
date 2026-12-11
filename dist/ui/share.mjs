@@ -1,7 +1,7 @@
 // "Compartir": a link (?p=<id>) to a copy of the project, without the plan image.
 // Opening a link keeps a local version of whatever the visitor had open before.
 import { $, say, state, project, snapshot } from './core.mjs';
-import { restore } from './model.mjs';
+import { restore, setView } from './model.mjs';
 import { track } from './stats.mjs';
 
 const HOSTED = 'https://plano-vivo.fleremiasflemin.workers.dev';
@@ -66,6 +66,16 @@ export async function openShared() {
     if (!r.ok)
       throw Error((await r.json().catch(() => ({}))).error || 'No se pudo abrir el enlace.');
     const data = await r.json();
+    if (document.documentElement.classList.contains('solo-ver')) {
+      // Solo ver: muestra el 3D sin tocar el proyecto que el visitante tenga guardado
+      await restore(data, false);
+      setView('model');
+      $('verName').textContent = data.name || 'Proyecto';
+      $('verOpen').href = linkBase + '?p=' + id;
+      $('verWalk').onclick = () => $('walk').click();
+      $('verbar').hidden = false;
+      return true;
+    }
     if (state.walls.length) await snapshot();
     await restore(data);
     say('Proyecto compartido abierto. Tu proyecto anterior quedó en «Versiones locales».');
