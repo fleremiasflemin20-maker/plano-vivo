@@ -51,6 +51,7 @@ export function renderModel() {
     items: state.items,
     finishes: state.finishes,
     selectedItem: state.selectedItem,
+    look: state.look,
     cutaway: state.cutaway && state.items.length > 0,
   });
 }
@@ -92,6 +93,7 @@ export function rebuild(save = true) {
   renderSummary(quantities(state.walls, W(), D(), H(), T()));
   $('depth').disabled = !!state.bg;
   $('walk').disabled = !state.walls.length;
+  $('shotView').hidden = !state.shot;
   updateInspector();
   draw();
   syncHistory();
@@ -125,6 +127,8 @@ export async function restore(data, save = true) {
   state.items = structuredClone(data.items || []).map((it) => ({ ...it, id: it.id || uid() }));
   state.finishes = structuredClone(data.finishes || []);
   state.interiorStyle = typeof data.interiorStyle === 'string' ? data.interiorStyle : 'calido';
+  state.shot = data.shot ? structuredClone(data.shot) : null;
+  state.look = data.look ? structuredClone(data.look) : null;
   state.selectedItem = null;
   state.scaleAssumed = false;
   $('width').value = data.width;
@@ -132,6 +136,8 @@ export async function restore(data, save = true) {
   $('height').value = data.height;
   $('thickness').value = data.thickness;
   $('material').value = data.material;
+  // A colour outside the list would leave the project without material and unable to reopen.
+  if (!$('material').value) $('material').selectedIndex = 0;
   $('floorMaterial').value = FLOOR_COLORS.includes(data.floorColor)
     ? data.floorColor
     : FLOOR_COLORS[0];
@@ -156,6 +162,8 @@ export function clearProject() {
   state.flash = null;
   state.items = [];
   state.finishes = [];
+  state.shot = null;
+  state.look = null;
   state.selectedItem = null;
   state.bg = null;
   state.sourceFile = null;
@@ -214,6 +222,10 @@ export function demo() {
   say('Ejemplo original conservado. Dibuja, selecciona una pared o construye desde una imagen.');
 }
 
+$('shotView').onclick = () => {
+  setView('model');
+  viewer.setShot(state.shot);
+};
 document
   .querySelectorAll('[data-view]')
   .forEach((b) => (b.onclick = () => setView(b.dataset.view)));

@@ -1,6 +1,6 @@
 import * as THREE from './vendor/three.js';
 import { nearest, FURNITURE } from './geometry.mjs';
-import { buildItem } from './furniture3d.mjs';
+import { buildItem, setGlow } from './furniture3d.mjs';
 import { blocked as walkBlocked, move as walkMove, roomSpot as walkRoomSpot } from './walk.mjs';
 const CUT = 1.15; // cutaway wall height (m)
 export function createViewer(container, onStatus) {
@@ -14,7 +14,8 @@ export function createViewer(container, onStatus) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.2;
   container.appendChild(renderer.domElement);
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x97a48e, 2));
+  const sky = new THREE.HemisphereLight(0xffffff, 0x97a48e, 2);
+  scene.add(sky);
   const sun = new THREE.DirectionalLight(0xfff8ed, 3);
   sun.position.set(-7, 16, 10);
   sun.castShadow = true;
@@ -39,6 +40,12 @@ export function createViewer(container, onStatus) {
     // Cutaway: in the orbit view walls are cut low (with a dark cap) so the furniture shows;
     // the walk always uses the real height.
     cutaway = false,
+    // Fixed camera { pos, target, fov }: the view of the picture a design was copied from.
+    shot = null,
+    // Interior light and polished floor (atmosphere.mjs), loaded the first time they are needed.
+    atmosphere = null,
+    loading = null,
+    dirty = true,
     placing = null,
     onPlace = null,
     onSelect = null;
@@ -57,7 +64,12 @@ export function createViewer(container, onStatus) {
   }
   function rebuild(data) {
     model = data;
-    cutaway = !!data.cutaway;
+    dirty = true;
+    if (data.look && !atmosphere) loadAtmosphere();
+    const inside = !!(data.look && atmosphere),
+      floors = [];
+    light(inside);
+    cutaway = !!data.cutaway && !shot;
     while (group.children.length) {
       const child = group.children[0];
       group.remove(child);
@@ -114,7 +126,10 @@ export function createViewer(container, onStatus) {
       geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
       geo.computeVertexNormals();
       const f = finishes.find((f) => insideRoom(f, room));
-      const floor = new THREE.Mesh(geo, mat(f?.floor || floorColor));
+      const paint = mat(f?.floor || floorColor);
+      if (inside) atmosphere.dressFloor(paint);
+      const floor = new THREE.Mesh(geo, paint);
+      floors.push(floor);
       floor.receiveShadow = true;
       floor.name = 'Piso';
       group.add(floor);
@@ -148,13 +163,13 @@ export function createViewer(container, onStatus) {
       const dx = (s.b.x - s.a.x) * W,
         dz = (s.b.y - s.a.y) * D,
         L = Math.hypot(dx, dz);
-      if (L < 0.001) continue;
+      if (L < 0.001 || behindShot(s, dx, dz)) continue;
       const x = ((s.a.x + s.b.x - 1) * W) / 2,
         z = ((s.a.y + s.b.y - 1) * D) / 2,
         rot = -Math.atan2(dz, dx),
         h = cutaway && !walking ? Math.min(s.height || H, CUT) : s.height || H,
         t = s.thickness || T,
-        m = mat(s.id === selected ? '#8bbda1' : material);
+        m = mat(s.id === selected ? '#8bbda1' : s.color || material);
       if (s.type === 'wall') {
         // Extend joined ends by half the thickness so corners close without a notch.
         const ext = jointExtension(s, walls, W, D, T),
@@ -164,7 +179,7 @@ export function createViewer(container, onStatus) {
           cz = z + ((ext.b - ext.a) / 2) * uz;
         // Each long face takes the paint of the room it looks into (BoxGeometry faces: 4 = +z, 5 = -z).
         let faces = m;
-        if (finishes.length && s.id !== selected) {
+        if (finishes.length && !s.color && s.id !== selected) {
           const nx = Math.sin(rot),
             nz = Math.cos(rot),
             far = t / 2 + 0.25,
@@ -240,7 +255,7 @@ export function createViewer(container, onStatus) {
     // Interior design: furniture items (front = +y on the sheet = +z in 3D).
     for (const it of data.items || []) {
       const g = buildItem(it);
-      g.position.set((it.x - 0.5) * W, 0, (it.y - 0.5) * D);
+      g.position.set((it.x - 0.5) * W, it.elev || 0, (it.y - 0.5) * D);
       g.rotation.y = (-(it.rot || 0) * Math.PI) / 180;
       g.userData.item = it.id;
       g.traverse((o) => {
@@ -254,8 +269,14 @@ export function createViewer(container, onStatus) {
             o.material.emissiveIntensity = 0.35;
           }
         });
+      const lamps = inside ? dressItem(g) : [];
       group.add(g);
+      for (const l of lamps) {
+        const h = atmosphere.halo(l);
+        if (h) group.add(h);
+      }
     }
+    if (inside) atmosphere.configure(data.look, floors);
     // Structure: columns (full height) and an optional roof/floor slab over the walls.
     const Hc = cutaway && !walking ? Math.min(H, CUT) : H;
     for (const c of data.columns || [])
@@ -301,9 +322,74 @@ export function createViewer(container, onStatus) {
       bottom: -extent,
       far: extent * 5,
     });
-    sun.position.set(-extent * 0.6, extent * 1.6, extent);
+    // Indoors the main light comes from the ceiling, almost straight down.
+    sun.target.position.set(0, 0, 0);
+    if (inside) {
+      // Shadows are only worth their detail near the camera of the picture.
+      const reach = shot ? Math.min(extent, 13) : extent,
+        aim = new THREE.Vector3();
+      if (shot) {
+        const from = new THREE.Vector3(...shot.pos),
+          to = new THREE.Vector3(...shot.target).sub(from).setY(0).normalize();
+        aim
+          .copy(from)
+          .addScaledVector(to, reach * 0.75)
+          .setY(0);
+      }
+      Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach });
+      sun.target.position.copy(aim);
+      sun.position.copy(aim).add(new THREE.Vector3(-3, 30, 5));
+    } else sun.position.set(-extent * 0.6, extent * 1.6, extent);
+    sun.target.updateMatrixWorld();
     sun.shadow.camera.updateProjectionMatrix();
     resize();
+  }
+  async function loadAtmosphere() {
+    loading ??= import('./atmosphere.mjs')
+      .then((m) => {
+        atmosphere = m.createAtmosphere(renderer, scene, camera);
+        if (model) rebuild(model);
+      })
+      .catch(() => onStatus('No se pudo cargar la luz de interior; se usa la luz normal.'));
+    return loading;
+  }
+  /** Daylight over a model, or the soft light of an interior. */
+  function light(inside) {
+    setGlow(inside ? 2.6 : 0.9);
+    scene.environment = inside ? atmosphere.env : null;
+    scene.background.set(inside ? '#eef3f6' : '#e8eeea');
+    sky.color.set(inside ? '#fffaf4' : '#ffffff');
+    sky.groundColor.set(inside ? '#d8cdc4' : '#97a48e');
+    sky.intensity = inside ? 1.6 : 2;
+    sun.color.set(inside ? '#fff3e2' : '#fff8ed');
+    sun.intensity = inside ? 0.9 : 3;
+    sun.shadow.radius = inside ? 7 : 1;
+    sun.shadow.normalBias = inside ? 0.03 : 0;
+    renderer.toneMappingExposure = inside ? 0.92 : 1.2;
+  }
+  /** Ceilings let the light through; seen from above, they are left out with all they hold. */
+  function dressItem(g) {
+    const open = cutaway && !walking && !shot,
+      lamps = [],
+      b = new THREE.Box3();
+    g.updateMatrixWorld(true);
+    g.traverse((o) => {
+      if (!o.isMesh) return;
+      const low = b.setFromObject(o).min.y;
+      if (low > 2.3) o.castShadow = false;
+      if (open && low > 2.3) o.visible = false;
+      if (o.userData.wood) o.material = atmosphere.grain(o.material);
+      if (o.material.emissiveIntensity > 1) lamps.push(o);
+    });
+    return lamps;
+  }
+  /** In the picture's view, walls standing between the camera and the room are left out. */
+  function behindShot(s, dx, dz) {
+    if (!shot) return false;
+    const ax = (s.a.x - 0.5) * model.W,
+      az = (s.a.y - 0.5) * model.D,
+      side = ([x, , z]) => dx * (z - az) - dz * (x - ax);
+    return side(shot.pos) * side(shot.target) < 0;
   }
   /** Extra length at each end of a wall that meets another wall there. */
   function jointExtension(s, walls, W, D, T) {
@@ -486,6 +572,8 @@ export function createViewer(container, onStatus) {
     const r = container.getBoundingClientRect();
     if (r.width && r.height) {
       renderer.setSize(r.width, r.height);
+      atmosphere?.setSize(r.width, r.height, renderer.getPixelRatio());
+      dirty = true;
       camera.aspect = r.width / r.height;
       camera.updateProjectionMatrix();
     }
@@ -497,9 +585,12 @@ export function createViewer(container, onStatus) {
       : 'Arrastra para girar · Rueda para acercarte';
   }
   function reset() {
-    const was = walking;
+    const was = walking || shot;
     walking = false;
-    if (was && cutaway && model) rebuild(model);
+    shot = null;
+    camera.fov = 42;
+    camera.updateProjectionMatrix();
+    if (was && model) rebuild(model);
     $el('movement').hidden = true;
     $el('walktools').hidden = true;
     $el('crosshair').hidden = true;
@@ -510,6 +601,63 @@ export function createViewer(container, onStatus) {
     yaw = 0.65;
     pitch = 0.85;
   }
+  /** Look from the picture's camera; null goes back to the orbit view. */
+  function setShot(s) {
+    reset();
+    if (!s || !model) return;
+    shot = s;
+    rebuild(model);
+    aimShot();
+    $el('modebadge').textContent = 'VISTA DE LA IMAGEN';
+    $el('modelhelp').textContent = 'Misma cámara que la imagen · Arrastra para salir';
+  }
+  function aimShot() {
+    camera.fov = shot.fov;
+    camera.updateProjectionMatrix();
+    if (shot.shift) {
+      // Shifted lens, as in architectural photography: verticals stay parallel.
+      const m = camera.projectionMatrix.elements;
+      m[8] = (-2 * shot.shift[0]) / camera.aspect;
+      m[9] = -2 * shot.shift[1];
+      camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+    }
+    camera.position.set(...shot.pos);
+    camera.lookAt(...shot.target);
+    camera.updateMatrixWorld();
+  }
+  const seen = new THREE.Matrix4(),
+    seenLens = new THREE.Matrix4();
+  /** Draw a frame. The interior light is costly, so it is only drawn when something changes. */
+  function paint(force = false) {
+    if (!(model?.look && atmosphere)) return renderer.render(scene, camera);
+    camera.updateMatrixWorld();
+    if (
+      !force &&
+      !dirty &&
+      seen.equals(camera.matrixWorld) &&
+      seenLens.equals(camera.projectionMatrix)
+    )
+      return;
+    dirty = false;
+    seen.copy(camera.matrixWorld);
+    seenLens.copy(camera.projectionMatrix);
+    atmosphere.render();
+  }
+  /** JPEG of the picture's view at the picture's own proportions. */
+  function capture(s, width, height) {
+    const before = shot;
+    if (before !== s) setShot(s);
+    renderer.setPixelRatio(1);
+    renderer.setSize(width, height, false);
+    atmosphere?.setSize(width, height, 1);
+    camera.aspect = width / height;
+    aimShot();
+    paint(true);
+    const url = renderer.domElement.toDataURL('image/jpeg', 0.88);
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    resize();
+    return url;
+  }
   const blocked = (x, z) => walkBlocked(model, x, z, ghost),
     roomSpot = (room) => walkRoomSpot(model, room);
   function move(dx, dz) {
@@ -519,9 +667,13 @@ export function createViewer(container, onStatus) {
   }
   function startAt(p) {
     position.set((p.x - 0.5) * model.W, 1.65, (p.y - 0.5) * model.D);
-    const was = walking;
+    const was = walking,
+      hadShot = shot;
     walking = true;
-    if (!was && cutaway) rebuild(model);
+    shot = null;
+    camera.fov = 42;
+    camera.updateProjectionMatrix();
+    if ((!was && cutaway) || hadShot) rebuild(model);
     lookPitch = 0;
     $el('movement').hidden = false;
     $el('walktools').hidden = false;
@@ -630,6 +782,10 @@ export function createViewer(container, onStatus) {
     if (!drag) return;
     const dx = e.clientX - drag.x,
       dy = e.clientY - drag.y;
+    if (shot) {
+      if (Math.hypot(dx, dy) < 4) return;
+      reset();
+    }
     yaw -= dx * 0.006;
     if (walking) lookPitch = Math.max(-1.3, Math.min(1.3, lookPitch - dy * 0.005));
     else pitch = Math.max(0.1, Math.min(1.56, pitch + dy * 0.006));
@@ -695,6 +851,8 @@ export function createViewer(container, onStatus) {
         position.y + Math.sin(lookPitch),
         position.z - Math.cos(yaw) * Math.cos(lookPitch),
       );
+    } else if (shot) {
+      aimShot();
     } else {
       const r = radius * Math.max(1, 0.85 / camera.aspect);
       camera.position.set(
@@ -704,7 +862,7 @@ export function createViewer(container, onStatus) {
       );
       camera.lookAt(0, 0.4, 0);
     }
-    renderer.render(scene, camera);
+    paint();
   }
   requestAnimationFrame(animate);
   return {
@@ -716,6 +874,12 @@ export function createViewer(container, onStatus) {
     placeAhead,
     setPlacing,
     setGhost,
+    setShot,
+    capture,
+    /** Resolves when the interior light, if this design has one, is ready. */
+    ready: async () => {
+      if (model?.look) await loadAtmosphere();
+    },
     setCutaway: (on) => {
       cutaway = !!on;
       if (model) rebuild(model);
@@ -731,6 +895,7 @@ export function createViewer(container, onStatus) {
       pitch = 1.56;
       yaw = 0;
     },
+    aspect: () => camera.aspect,
     png: () => renderer.domElement.toDataURL('image/png'),
     export: async () => {
       const { GLTFExporter } = await import('./vendor/GLTFExporter.js');

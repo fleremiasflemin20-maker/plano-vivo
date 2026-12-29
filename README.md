@@ -55,6 +55,25 @@ python -m backend.server
 - Cola local de análisis, progreso, cancelación y resultados persistidos en SQLite.
 - Exportación IFC4 local con muros, aberturas, puertas, ventanas y relaciones de huecos/rellenos.
 
+## Copiar una imagen tal cual
+
+«Diseño de interiores → Copiar una imagen tal cual» envía la foto a Claude, que devuelve las medidas del cuarto, sus aberturas, la cámara y cada objeto en su sitio. Los objetos con diseño propio se construyen con piezas a medida (`dist/scene3d.mjs`). La app muestra la imagen y el 3D desde la misma cámara, y «Corregir diferencias» le pide a Claude que compare ambas y ajuste. Reconstruye un ambiente por imagen; lo que la foto no muestra se deduce.
+
+Para activarlo en Cloudflare hace falta una clave de la API de Claude (se paga por uso):
+
+```bash
+npm install --prefix worker
+npx wrangler d1 migrations apply plano-vivo-sugerencias --remote
+npx wrangler secret put ANTHROPIC_API_KEY
+npx wrangler deploy
+```
+
+Con la clave, Claude atiende también fotos, descripciones y cambios; sin ella, o al pasar el límite diario, siguen en Workers AI. El límite es de 40 pedidos al día para todo el sitio (variable `CLAUDE_MAX_DIA`). La foto realista sigue usando Workers AI: respeta la proporción de la vista y, en los diseños copiados de una imagen, no cambia el estilo; aun así puede alterar detalles pequeños.
+
+### Claude Code con 3D Builds
+
+3D Builds funciona dentro de Claude, no como API, así que la web no puede llamarlo. La skill `.claude/skills/plano-vivo-3d` hace que Claude Code reconstruya el espacio y modele en 3D Builds los muebles especiales. `node tools/escena.mjs escena.json proyecto.json` une todo en un proyecto que se abre en la app. `tools/escenas/centro-comercial.mjs` es un ejemplo grande: un centro comercial copiado de una imagen, con su banco modelado en 3D Builds (`fixtures/banco-circular/`). Una pieza suelta se trae con «Importar pieza 3D (STL)», un archivo por material y todos con el mismo origen.
+
 ## Precisión y alcance
 
 ### Cómo se reconoce un plano

@@ -2,6 +2,8 @@
 // plants…) built with three.js primitives, in metres. Every model is centred on its
 // footprint, sits on y = 0 and faces +z (its "front"); the caller rotates and places it.
 import * as THREE from './vendor/three.js';
+import { meshPositions, PLANTS } from './scene3d.mjs';
+import { plantGeometry } from './plants3d.mjs';
 
 /**
  * Catalogue: Spanish name, category, default size (w × d × h, m) and default colours.
@@ -266,8 +268,200 @@ const BOOKS = [
   '#8e44ad',
 ];
 
+const LOOK = {
+  mate: [0.85, {}],
+  tela: [0.98, {}],
+  madera: [0.6, {}],
+  brillo: [0.18, {}],
+  metal: [0.32, { metalness: 0.45 }],
+  acero: [0.3, { metalness: 0.92 }],
+  vidrio: [0.06, { transparent: true, opacity: 0.35 }],
+  // Shop-window glass: almost invisible, only its reflections show.
+  cristal: [0.03, { transparent: true, opacity: 0.06, depthWrite: false }],
+};
+// Light sources shine past white under the interior light, so they glow (viewer.mjs).
+let glow = 0.9;
+export const setGlow = (v) => (glow = v);
+function look(color, finish) {
+  if (finish === 'luz') return mat(color, 0.6, { emissive: color, emissiveIntensity: glow });
+  if (finish === 'resplandor') return mat(color, 0.8, { emissive: color, emissiveIntensity: 0.42 });
+  const [rough, extra] = LOOK[finish] || LOOK.mate;
+  return mat(color, rough, extra);
+}
+/** Smooth line through plan points; closed when it ends where it starts. */
+function curve(points) {
+  const v = points.map((q) => new THREE.Vector3(q.a, 0, q.b)),
+    closed = v.length > 3 && v[0].distanceTo(v.at(-1)) < 0.01;
+  if (closed) v.pop();
+  return { line: new THREE.CatmullRomCurve3(v, closed, 'centripetal'), closed };
+}
+/** Ribbon: a rectangle h tall and t thick that follows a line drawn in plan. */
+function ribbon(points, h, t) {
+  const { line, closed } = curve(points),
+    straight = points.length === 2,
+    n = straight ? 1 : Math.min(400, points.length * 8),
+    pos = [],
+    idx = [];
+  for (let i = 0; i <= n; i++) {
+    const p = line.getPoint(i / n),
+      q = line
+        .getTangent(i / n)
+        .setY(0)
+        .normalize(),
+      nx = -q.z * (t / 2),
+      nz = q.x * (t / 2);
+    // Two vertices per corner and face, so the edges stay sharp.
+    const a = [p.x + nx, 0, p.z + nz],
+      b = [p.x + nx, h, p.z + nz],
+      c = [p.x - nx, h, p.z - nz],
+      d = [p.x - nx, 0, p.z - nz];
+    pos.push(...a, ...b, ...b, ...c, ...c, ...d, ...d, ...a);
+    if (i < n)
+      for (let f = 0; f < 4; f++) {
+        const k = i * 8 + f * 2;
+        idx.push(k, k + 8, k + 1, k + 1, k + 8, k + 9);
+      }
+  }
+  if (!closed)
+    for (const k of [0, n * 8])
+      idx.push(...(k ? [k, k + 4, k + 2, k, k + 6, k + 4] : [k, k + 2, k + 4, k, k + 4, k + 6]));
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+/** Coat on a hanger, seen from its side of the rail: ancho is its shoulder width. */
+function garment(w, h, d) {
+  const s = new THREE.Shape(),
+    x = w / 2;
+  s.moveTo(-x * 0.16, h);
+  s.quadraticCurveTo(-x * 0.6, h * 0.98, -x * 0.78, h * 0.9);
+  s.lineTo(-x, h * 0.4);
+  s.lineTo(-x * 0.78, h * 0.38);
+  s.lineTo(-x * 0.62, h * 0.7);
+  s.lineTo(-x * 0.7, 0);
+  s.lineTo(x * 0.7, 0);
+  s.lineTo(x * 0.62, h * 0.7);
+  s.lineTo(x * 0.78, h * 0.38);
+  s.lineTo(x, h * 0.4);
+  s.lineTo(x * 0.78, h * 0.9);
+  s.quadraticCurveTo(x * 0.6, h * 0.98, x * 0.16, h);
+  s.closePath();
+  const r = Math.min(d * 0.35, 0.04);
+  return new THREE.ExtrudeGeometry(s, {
+    depth: Math.max(0.002, d - 2 * r),
+    bevelThickness: r,
+    bevelSize: r * 0.6,
+    bevelSegments: 3,
+  });
+}
+/** Geometry of one solid of a custom piece, centred on its own box. */
+function partGeometry(p) {
+  const { ancho: w, alto: h, fondo: d } = p;
+  let geo;
+  if (PLANTS.includes(p.forma)) return plantGeometry(p).translate(0, -h / 2, 0);
+  switch (p.forma) {
+    case 'suave': {
+      const holder = new THREE.Group();
+      soft(holder, w, h, d, 0, -h / 2, 0, null, Math.min(w, h, d) * 0.35);
+      return holder.children[0].geometry.translate(0, holder.children[0].position.y, 0);
+    }
+    case 'cilindro':
+      geo = new THREE.CylinderGeometry(0.5 * p.cima, 0.5, 1, 32);
+      return geo.scale(w, h, d);
+    case 'esfera':
+      return new THREE.SphereGeometry(0.5, 28, 20).scale(w, h, d);
+    case 'torno':
+      geo = new THREE.LatheGeometry(
+        p.puntos.map((q) => new THREE.Vector2(q.a, q.b)),
+        40,
+      );
+      break;
+    case 'placa': {
+      const s = new THREE.Shape(p.puntos.map((q) => new THREE.Vector2(q.a, q.b)));
+      geo = new THREE.ExtrudeGeometry(s, { depth: d, bevelEnabled: false });
+      break;
+    }
+    case 'losa': {
+      const s = new THREE.Shape(p.puntos.map((q) => new THREE.Vector2(q.a, -q.b)));
+      geo = new THREE.ExtrudeGeometry(s, { depth: h, bevelEnabled: false }).rotateX(-Math.PI / 2);
+      break;
+    }
+    case 'cinta':
+      geo = ribbon(p.puntos, h, d);
+      break;
+    case 'prenda':
+      geo = garment(w, h, d);
+      break;
+    default:
+      return new THREE.BoxGeometry(w, h, d);
+  }
+  // Profiles and outlines are drawn in metres; only their height is centred, like the rest.
+  geo.computeBoundingBox();
+  const b = geo.boundingBox;
+  return geo.translate(
+    0,
+    -(b.min.y + b.max.y) / 2,
+    ['placa', 'prenda'].includes(p.forma) ? -d / 2 : 0,
+  );
+}
+// Leaves carry their own shades (vertex colours) and let some light through.
+const foliage = new THREE.MeshStandardMaterial({
+  vertexColors: true,
+  roughness: 0.42,
+  side: THREE.DoubleSide,
+});
+/** A piece made to measure: solids described by Claude, or a mesh modelled in 3D Builds. */
+function buildCustom(item) {
+  const outer = new THREE.Group(),
+    g = new THREE.Group(),
+    [bw, bd, bh] = item.base,
+    paint = (c) => (item.color && c === item.main ? item.color : c);
+  outer.name = item.name || 'Pieza a medida';
+  for (const p of item.parts || []) {
+    const geo = partGeometry(p);
+    geo.computeBoundingBox();
+    const plant = PLANTS.includes(p.forma),
+      high = plant ? p.alto : geo.boundingBox.max.y - geo.boundingBox.min.y;
+    const m = mesh(
+      geo,
+      plant ? foliage : look(paint(p.color), p.acabado),
+      p.x,
+      p.y + high / 2,
+      p.z,
+    );
+    m.userData.wood = p.acabado === 'madera';
+    const rad = Math.PI / 180;
+    m.rotation.set(p.rx * rad, p.ry * rad, p.rz * rad);
+    if (p.forma === 'torno') {
+      m.material = m.material.clone();
+      m.material.side = THREE.DoubleSide;
+    }
+    if (['vidrio', 'cristal', 'luz', 'resplandor'].includes(p.acabado)) m.castShadow = false;
+    g.add(m);
+  }
+  for (const b of item.mesh || []) {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(meshPositions(b, item.base), 3));
+    geo.computeVertexNormals();
+    const m = mesh(geo, look(item.color || b.color, b.finish), 0, 0, 0);
+    m.userData.wood = b.finish === 'madera';
+    g.add(m);
+  }
+  g.scale.set((item.w || bw) / bw, (item.h || bh) / bh, (item.d || bd) / bd);
+  outer.add(g);
+  return outer;
+}
+
+/** Name and colour of any item, from the catalogue or made to measure. */
+export const itemName = (it) => it.name || CATALOG[it.kind]?.name || 'Mueble';
+export const itemColor = (it) =>
+  it.color || CATALOG[it.kind]?.main || it.main || it.mesh?.[0]?.color || '#cccccc';
+
 /** Build one item: { kind, w, d, h, color?, color2? } -> THREE.Group (front = +z). */
 export function buildItem(item) {
+  if (item.kind === 'custom') return buildCustom(item);
   const spec = CATALOG[item.kind] || CATALOG.sofa;
   const [dw, dd, dh] = spec.size,
     w = item.w || dw,
