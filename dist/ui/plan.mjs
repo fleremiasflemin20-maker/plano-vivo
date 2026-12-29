@@ -1,7 +1,7 @@
 // 2D plan canvas: drawing, drawing tools, selection and the element inspector.
 import { clamp, length, nearest, FURNITURE } from '../geometry.mjs';
 import { roomTitle, roomName, axisName, parseLength, pointAt } from '../pro.mjs';
-import { CATALOG } from '../furniture3d.mjs';
+import { itemName, itemColor } from '../furniture3d.mjs';
 import {
   $,
   num,
@@ -468,8 +468,7 @@ function drawItems() {
     ctx.beginPath();
     pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
     ctx.closePath();
-    ctx.fillStyle =
-      it.kind === 'rug' ? '#efe6d855' : (it.color || CATALOG[it.kind]?.main || '#ddd') + 'aa';
+    ctx.fillStyle = it.kind === 'rug' ? '#efe6d855' : itemColor(it) + 'aa';
     ctx.fill();
     ctx.strokeStyle = sel ? '#16865c' : '#9a7a55';
     ctx.lineWidth = sel ? 2.5 : 1;
@@ -483,7 +482,7 @@ function drawItems() {
     const cx = (pts[0].x + pts[2].x) / 2,
       cy = (pts[0].y + pts[2].y) / 2;
     if (sel || (Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) > 46 && it.kind !== 'rug'))
-      label(CATALOG[it.kind]?.name || 'Mueble', cx, cy + 4, '#7a5a35');
+      label(itemName(it), cx, cy + 4, '#7a5a35');
   }
 }
 

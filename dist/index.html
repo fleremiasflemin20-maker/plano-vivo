@@ -306,6 +306,14 @@
               Describir mi casa
             </button>
           </div>
+          <button
+            id="copyImage"
+            class="wide"
+            title="Claude reconstruye el ambiente de la imagen con sus medidas, colores y muebles"
+          >
+            Copiar una imagen tal cual
+          </button>
+          <input id="copyFile" type="file" accept="image/jpeg,image/png,image/webp" hidden />
           <input
             id="aiFiles"
             type="file"
@@ -320,6 +328,7 @@
             Amuebla, cambia estilos, pisos y pintura. En 3D, haz clic en un mueble para editarlo; en
             el plano, arrástralo con Seleccionar.
           </p>
+          <button id="shotView" class="wide" hidden>Vista de la imagen</button>
           <h3 class="pro-h">Estilo</h3>
           <div class="chip-row" id="styleChips"></div>
           <div class="pro-row">
@@ -344,6 +353,14 @@
           </div>
           <h3 class="pro-h">Agregar mueble</h3>
           <div id="catalog" class="catalog"></div>
+          <button
+            id="importPiece"
+            class="wide"
+            title="Un STL por material, todos con el mismo origen. Se toma en milímetros."
+          >
+            Importar pieza 3D (STL)
+          </button>
+          <input id="pieceFiles" type="file" accept=".stl" multiple hidden />
           <div id="itemEditor" hidden>
             <h3 class="pro-h" id="itemName">Mueble</h3>
             <div class="fields">
@@ -679,9 +696,11 @@
       <form method="dialog">
         <h2>Usar la IA de Plano Vivo</h2>
         <p>
-          Para leer tus fotos, crear la casa o aplicar cambios, enviamos tus fotos o tu texto al
-          servicio de IA de Cloudflare. <strong>No guardamos tus fotos</strong> ni las usamos para
-          nada más. El resto del proyecto sigue en tu equipo.
+          Para leer tus fotos, crear la casa o aplicar cambios, enviamos tus fotos o tu texto a
+          Claude (Anthropic) o al servicio de IA de Cloudflare.
+          <strong>Plano Vivo no guarda tus fotos</strong> ni las usa para nada más; Anthropic puede
+          conservar lo enviado por un tiempo limitado, según su política. El resto del proyecto
+          sigue en tu equipo.
         </p>
         <button value="cancel">Ahora no</button
         ><button value="ok" class="primary">Aceptar y continuar</button>
@@ -697,6 +716,32 @@
       <div id="aiThumbs"></div>
       <p id="aiError" class="ai-error" role="status"></p>
       <button id="aiCancel" class="text">Cerrar</button>
+    </dialog>
+    <dialog id="copyDialog" class="render-dialog copy-dialog">
+      <h2>Tu imagen y el 3D</h2>
+      <div class="copy-pair">
+        <figure>
+          <img id="copyBefore" alt="Imagen original" />
+          <figcaption>Imagen</figcaption>
+        </figure>
+        <figure>
+          <img id="copyAfter" alt="Diseño en 3D desde la misma cámara" />
+          <figcaption>Plano Vivo en 3D</figcaption>
+        </figure>
+      </div>
+      <label
+        >¿Qué falta por igualar? (opcional)<input
+          id="copyNote"
+          class="field"
+          type="text"
+          maxlength="400"
+          placeholder="Por ejemplo: la lámpara es más grande y el sofá tiene patas negras"
+      /></label>
+      <p id="copyStatus" class="hint" role="status"></p>
+      <div class="pro-row">
+        <button id="copyFix">Corregir diferencias</button
+        ><button id="copyClose" class="primary">Ver en 3D</button>
+      </div>
     </dialog>
     <dialog id="aiDescribeDialog">
       <form method="dialog">

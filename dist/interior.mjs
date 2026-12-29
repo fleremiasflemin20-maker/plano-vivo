@@ -3,7 +3,8 @@
 // color?, color2? }: centre normalised to the sheet, rotation in degrees (0 = the item's
 // front looks down the sheet, +y), sizes in metres.
 import { inRoom, roomName } from './pro.mjs';
-import { CATALOG, defaultSize } from './furniture3d.mjs';
+import { CATALOG, defaultSize, itemName, itemColor } from './furniture3d.mjs';
+import { validCustom, validShot, validLook, MAX_ROOM, MAX_TALL } from './scene3d.mjs';
 
 /** Style presets: floor, walls, fabrics (main pieces / accents) and wood. */
 export const STYLES = {
@@ -879,10 +880,10 @@ export function itemList(items, rooms, tags) {
   return items.map((it) => {
     const room = rooms.findIndex((r) => inRoom({ x: it.x, y: it.y }, r));
     return {
-      name: CATALOG[it.kind]?.name || it.kind,
+      name: itemName(it),
       room: room >= 0 ? roomName(rooms[room], tags) || 'R' + (room + 1) : '—',
       size: `${it.w.toFixed(2)} × ${it.d.toFixed(2)} × ${it.h.toFixed(2)} m`,
-      color: it.color || CATALOG[it.kind]?.main,
+      color: itemColor(it),
     };
   });
 }
@@ -894,18 +895,22 @@ export function validateInterior(d) {
     if (!Array.isArray(d.items) || d.items.length > 800) throw Error('Muebles no válidos');
     for (const it of d.items)
       if (
-        !CATALOG[it?.kind] ||
+        !(CATALOG[it?.kind] || (it?.kind === 'custom' && validCustom(it))) ||
+        (it.name != null && (typeof it.name !== 'string' || it.name.length > 80)) ||
+        (it.elev != null && !fin(it.elev, 0, 20)) ||
         !fin(it.x, 0, 1) ||
         !fin(it.y, 0, 1) ||
         !fin(it.rot, -360, 360) ||
-        !fin(it.w, 0.05, 8) ||
-        !fin(it.d, 0.05, 8) ||
-        !fin(it.h, 0.005, 4) ||
+        !fin(it.w, 0.005, it.kind === 'custom' ? MAX_ROOM : 12) ||
+        !fin(it.d, 0.005, it.kind === 'custom' ? MAX_ROOM : 12) ||
+        !fin(it.h, 0.005, it.kind === 'custom' ? MAX_TALL : 8) ||
         !hex(it.color) ||
         !hex(it.color2)
       )
         throw Error('Muebles no válidos');
   }
+  if (d.shot != null && !validShot(d.shot)) throw Error('Cámara no válida');
+  if (d.look != null && !validLook(d.look)) throw Error('Acabado del piso no válido');
   if (d.finishes != null) {
     if (!Array.isArray(d.finishes) || d.finishes.length > 200) throw Error('Acabados no válidos');
     for (const f of d.finishes)

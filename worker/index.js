@@ -87,11 +87,42 @@ async function handleAdmin(request, env, url) {
   return json(await summary(env, Number(url.searchParams.get('dias')) || 30), 200, noStore);
 }
 
+// Copying a picture takes a minute or more. The answer starts at once and sends a space now
+// and then (valid before JSON), so no proxy drops the connection. Errors travel in the body.
+const SLOW_AI = new Set(['imagen']);
+function slowJson(run, cors, name) {
+  const { readable, writable } = new TransformStream(),
+    w = writable.getWriter(),
+    enc = new TextEncoder(),
+    send = (s) => w.write(enc.encode(s)).catch(() => {}),
+    beat = setInterval(() => send(' '), 8000);
+  (async () => {
+    let out;
+    try {
+      out = await run();
+    } catch (e) {
+      console.error('IA', name, e?.status || '', e?.message || e);
+      out = { error: 'Claude no pudo terminar el diseño. Inténtalo de nuevo en un momento.' };
+    }
+    clearInterval(beat);
+    await send(JSON.stringify(out));
+    await w.close().catch(() => {});
+  })();
+  return new Response(readable, {
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      ...cors,
+    },
+  });
+}
+
 const MAX_AI_BODY = 6_000_000;
 async function handleAI(request, env, cors, allowed, name) {
   if (request.method !== 'POST') return json({ error: 'Método no permitido.' }, 405, cors);
   if (!allowed) return json({ error: 'Origen no permitido.' }, 403, cors);
-  if (!env.AI) return json({ error: 'La IA no está disponible en este momento.' }, 503, cors);
+  if (!env.AI && !env.ANTHROPIC_API_KEY)
+    return json({ error: 'La IA no está disponible en este momento.' }, 503, cors);
   if (Number(request.headers.get('Content-Length') || 0) > MAX_AI_BODY)
     return json({ error: 'Las fotos pesan demasiado: usa menos o más pequeñas.' }, 413, cors);
   if (env.AI_LIMIT) {
@@ -107,6 +138,7 @@ async function handleAI(request, env, cors, allowed, name) {
   } catch {
     return json({ error: 'Petición no válida.' }, 400, cors);
   }
+  if (SLOW_AI.has(name)) return slowJson(() => AI_ROUTES[name](env, body), cors, name);
   try {
     const out = await AI_ROUTES[name](env, body);
     return json(out, out.error ? 422 : 200, { ...cors, 'Cache-Control': 'no-store' });

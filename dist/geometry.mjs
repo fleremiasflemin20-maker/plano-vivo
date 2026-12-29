@@ -145,6 +145,7 @@ export function validateProject(d) {
     ])
       if (w[k] != null && (!Number.isFinite(w[k]) || w[k] < min || w[k] > max))
         throw Error('Propiedad no válida');
+    if (w.color != null && !/^#[0-9a-f]{6}$/i.test(w.color)) throw Error('Propiedad no válida');
     if (w.swing != null && w.swing !== 1 && w.swing !== -1) throw Error('Propiedad no válida');
     if (w.passage != null && typeof w.passage !== 'boolean') throw Error('Propiedad no válida');
   }

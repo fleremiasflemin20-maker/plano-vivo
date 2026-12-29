@@ -1,9 +1,12 @@
-// AI endpoints (Cloudflare Workers AI). Photos and text are sent only to Workers AI for
-// this request and are never stored. Every answer is validated against our catalogue.
+// AI endpoints. With ANTHROPIC_API_KEY, Claude reads and designs; without it (or past its
+// daily limit) Cloudflare Workers AI does. We never store the photos or the text. Every answer is validated against our catalogue.
 //   POST /api/ia/fotos      { imagenes: [dataURL…], ambientes?: [{ i, tipo, area }] }
 //   POST /api/ia/describir  { texto }
 //   POST /api/ia/cambiar    { texto, ambiente: { tipo, muebles: [kind], piso, pared, estilo } }
+//   POST /api/ia/imagen     { imagen, escena?, captura?, nota? }  (Claude: worker/claude.js)
 //   POST /api/ia/foto       { imagen: dataURL, estilo, ambiente }
+
+import { hasClaude, allowed, askWithPhotos, copyImage } from './claude.js';
 
 export const VISION = '@cf/meta/llama-4-scout-17b-16e-instruct';
 export const IMAGE = '@cf/black-forest-labs/flux-2-klein-4b';
@@ -253,7 +256,21 @@ function answer(res) {
   }
 }
 
+/** Claude's answer, or null so the caller falls back to Workers AI. */
+async function claude(env, system, text, images, schema) {
+  if (!hasClaude(env) || !(await allowed(env))) return null;
+  try {
+    return await askWithPhotos(env, system, text, images, schema);
+  } catch (e) {
+    console.error('Claude', e?.status || '', e?.message || e);
+    if (!env.AI) throw e;
+    return null;
+  }
+}
+
 async function vision(env, system, text, images, schema, maxTokens = 1500) {
+  const best = await claude(env, system, text, images, schema);
+  if (best) return best;
   const content = [
     { type: 'text', text },
     ...images.map((url) => ({ type: 'image_url', image_url: { url } })),
@@ -311,16 +328,20 @@ export async function describe(env, body) {
     'Incluye siempre sala o sala-comedor, cocina y al menos un baño. Las áreas deben sumar el total pedido (o uno razonable). ' +
     STYLE_TEXT +
     ' Responde solo con el JSON pedido.';
-  const res = await env.AI.run(VISION, {
-    messages: [
-      { role: 'system', content: system },
-      { role: 'user', content: t },
-    ],
-    response_format: { type: 'json_schema', json_schema: PROGRAM },
-    max_tokens: 700,
-    temperature: 0.2,
-  });
-  const p = cleanScene(answer(res));
+  const p = cleanScene(
+    (await claude(env, system, t, [], PROGRAM)) ||
+      answer(
+        await env.AI.run(VISION, {
+          messages: [
+            { role: 'system', content: system },
+            { role: 'user', content: t },
+          ],
+          response_format: { type: 'json_schema', json_schema: PROGRAM },
+          max_tokens: 700,
+          temperature: 0.2,
+        }),
+      ),
+  );
   if (!p || !p.ambientes.length)
     return {
       error:
@@ -346,18 +367,23 @@ export async function change(env, body) {
     ' ' +
     STYLE_TEXT +
     ' Ejemplo: pedido «paredes verde oscuro, sofá naranja y una planta» -> {"pared":"#4f6b55","recolorear":[{"tipo":"sofa","color":"#c8742c"}],"agregar":[{"tipo":"plant"}],"respuesta":"Paredes verde oscuro, sofá naranja y una planta nueva."}';
-  const res = await env.AI.run(TEXT, {
-    messages: [
-      { role: 'system', content: system },
-      { role: 'user', content: ctx + '\nPedido: ' + t },
-    ],
-    response_format: { type: 'json_schema', json_schema: CHANGE },
-    max_tokens: 600,
-    temperature: 0.1,
-  });
+  const pedido = ctx + '\nPedido: ' + t;
+  const out =
+    (await claude(env, system, pedido, [], CHANGE)) ||
+    answer(
+      await env.AI.run(TEXT, {
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: pedido },
+        ],
+        response_format: { type: 'json_schema', json_schema: CHANGE },
+        max_tokens: 600,
+        temperature: 0.1,
+      }),
+    );
   const present = (Array.isArray(a.muebles) ? a.muebles : []).filter((k) => KINDS.includes(k));
   return (
-    cleanChange(answer(res), t, present) || {
+    cleanChange(out, t, present) || {
       error: 'No pude interpretar el pedido. Prueba: «paredes verde oscuro y sofá naranja».',
     }
   );
@@ -372,13 +398,25 @@ const STYLE_WORDS = {
   verde: 'natural, sage green walls, warm wood, plants',
 };
 export async function render(env, body) {
+  if (!env.AI) return { error: 'La foto realista no está disponible en este momento.' };
   const img = typeof body?.imagen === 'string' ? body.imagen : '';
   const m = img.match(/^data:image\/(png|jpeg);base64,(.+)$/);
   if (!m || img.length > 3_000_000) return { error: 'No se pudo leer la vista 3D.' };
   const bytes = Uint8Array.from(atob(m[2]), (c) => c.charCodeAt(0));
   const style = STYLE_WORDS[body.estilo] || STYLE_WORDS.calido,
     room = String(body.ambiente || 'home interior').slice(0, 40);
-  const prompt = `Photorealistic interior design photograph of the same ${room} as the reference 3D view: keep exactly the same layout, walls, windows, furniture positions and colors. ${style}. Natural daylight, realistic materials and textures, soft shadows, professional architectural photography, 35mm, high detail.`;
+  // Same proportions as the view, in the sizes the model accepts (multiples of 16).
+  const ratio = Math.min(2, Math.max(0.5, Number(body.proporcion) || 4 / 3)),
+    side = (v) => String(Math.round(v / 16) * 16),
+    width = side(Math.min(1280, 1024 * Math.sqrt(ratio))),
+    height = side(Math.min(1280, 1024 / Math.sqrt(ratio)));
+  const floor = /^#[0-9a-f]{6}$/i.test(body.piso || '')
+    ? ` The whole floor is plain smooth porcelain tile, one solid uniform color ${body.piso}, without veins, grain or pattern, with thin joints and faint blurred reflections.`
+    : '';
+  // Designs copied from a picture already have their own style: only the realism is missing.
+  const prompt = body.fiel
+    ? `Turn this 3D render of a ${room} into a real photograph. Keep the exact same camera, perspective, architecture, objects, positions, materials, colors and white balance; do not add, move, replace or remove anything, including small objects such as bags and clothes.${floor} Real photographic light, glass, metal, fabric and lush detailed plants. Bright elegant architectural photography, soft glow around the lamps, high detail, sharp.`
+    : `Photorealistic interior design photograph of the same ${room} as the reference 3D view: keep exactly the same layout, walls, windows, furniture positions and colors. ${style}. Natural daylight, realistic materials and textures, soft shadows, professional architectural photography, 35mm, high detail.`;
   const form = new FormData();
   form.append('prompt', prompt);
   form.append(
@@ -386,8 +424,8 @@ export async function render(env, body) {
     new Blob([bytes], { type: 'image/' + m[1] }),
     'vista.' + (m[1] === 'png' ? 'png' : 'jpg'),
   );
-  form.append('width', '1024');
-  form.append('height', '768');
+  form.append('width', width);
+  form.append('height', height);
   const req = new Response(form);
   const res = await env.AI.run(IMAGE, {
     multipart: { body: req.body, contentType: req.headers.get('content-type') },
@@ -397,4 +435,11 @@ export async function render(env, body) {
     : { error: 'No se pudo generar la foto. Inténtalo en un momento.' };
 }
 
-export const ROUTES = { fotos: photos, describir: describe, cambiar: change, foto: render };
+const image = (env, body) => copyImage(env, body, KINDS);
+export const ROUTES = {
+  fotos: photos,
+  describir: describe,
+  cambiar: change,
+  foto: render,
+  imagen: image,
+};

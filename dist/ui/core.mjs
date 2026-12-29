@@ -55,6 +55,8 @@ export const state = {
   items: [], // furniture { id, kind, x, y, rot, w, d, h, color?, color2? }
   finishes: [], // per room { x, y, floor, wall }, a point inside the room
   interiorStyle: 'calido',
+  look: null, // interior light and floor finish { gloss, tile, origin, joint }
+  shot: null, // camera of the picture a design was copied from { pos, target, fov }
   selectedItem: null,
   cutaway: true, // low walls in the 3D view when there is furniture (not saved)
   typed: '', // length typed while drawing
@@ -85,6 +87,10 @@ try {
     setOnPlace() {},
     setOnSelect() {},
     setCutaway() {},
+    setShot() {},
+    capture() {
+      throw Error('WebGL no disponible');
+    },
     isCutaway: () => false,
     top() {},
     png() {
@@ -120,6 +126,8 @@ export function project() {
     items: structuredClone(state.items),
     finishes: structuredClone(state.finishes),
     interiorStyle: state.interiorStyle,
+    shot: structuredClone(state.shot),
+    look: structuredClone(state.look),
   };
 }
 

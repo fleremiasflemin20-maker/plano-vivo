@@ -18,6 +18,7 @@ export const EVENTS = [
   'ia_describir',
   'ia_cambiar',
   'ia_foto',
+  'ia_imagen',
   'compartir',
 ];
 const BOTS =

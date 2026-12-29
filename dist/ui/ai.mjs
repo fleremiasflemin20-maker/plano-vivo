@@ -1,4 +1,4 @@
-// AI design (Cloudflare Workers AI through our Worker): rebuild the interior from photos or
+// AI design (Claude or Cloudflare Workers AI, through our Worker): rebuild the interior from photos or
 // a video, create a home from a description, change a room by text or voice, and a
 // realistic photo of the 3D view. Photos leave the device only after the user agrees.
 import { CATALOG } from '../furniture3d.mjs';
@@ -15,8 +15,22 @@ import {
 } from '../interior.mjs';
 import { inRoom, roomName, roomTitle } from '../pro.mjs';
 import { findRooms } from '../geometry.mjs';
-import { $, W, D, T, say, state, viewer, checkpoint, uid, addWall } from './core.mjs';
-import { rebuild, setView, clearProject } from './model.mjs';
+import { cleanScene3d, sceneToProject } from '../scene3d.mjs';
+import {
+  $,
+  W,
+  D,
+  T,
+  say,
+  state,
+  viewer,
+  checkpoint,
+  snapshot,
+  confirmChange,
+  uid,
+  addWall,
+} from './core.mjs';
+import { rebuild, restore, setView, clearProject } from './model.mjs';
 import { resetPlan } from './plan.mjs';
 import { setStyle } from './interior.mjs';
 import { track } from './stats.mjs';
@@ -25,7 +39,7 @@ const HOSTED = 'https://plano-vivo.fleremiasflemin.workers.dev';
 const API =
   (location.origin === HOSTED || /^http:\/\/localhost:8788$/.test(location.origin) ? '' : HOSTED) +
   '/api/ia/';
-const CONSENT = 'pv-ia-ok';
+const CONSENT = 'pv-ia-ok-2'; // asked again since Claude (Anthropic) also receives the photos
 const FLOOR_BY_NAME = {
   'madera clara': FLOORS['Madera clara'],
   'madera media': FLOORS['Madera media'],
@@ -282,6 +296,94 @@ $('aiFiles').onchange = async () => {
   }
 };
 
+// --- Copy a picture exactly (Claude) ------------------------------------------------------------
+const KINDS = Object.keys(CATALOG);
+let copy = null; // { image, scene, w, h } of the picture being copied
+async function showCopy(answer) {
+  const scene = cleanScene3d(answer.escena, KINDS);
+  if (!scene) throw Error('No se pudo leer el diseño de Claude. Inténtalo de nuevo.');
+  checkpoint();
+  await restore(sceneToProject(scene));
+  setView('model');
+  copy.scene = scene;
+  $('copyBefore').src = copy.image;
+  $('copyAfter').src = copy.shot = viewer.capture(state.shot, copy.w, copy.h);
+}
+$('copyImage').onclick = () => $('copyFile').click();
+$('copyFile').onchange = async () => {
+  const file = $('copyFile').files[0];
+  $('copyFile').value = '';
+  if (!file || !(await consent())) return;
+  if (
+    state.walls.length &&
+    !(await confirmChange(
+      'Copiar la imagen en un proyecto nuevo',
+      'Se guardará una versión local del proyecto actual. Podrás recuperarla en Versiones locales.',
+    ))
+  )
+    return;
+  try {
+    const bmp = await createImageBitmap(file),
+      k = Math.min(1, 1568 / Math.max(bmp.width, bmp.height));
+    copy = {
+      image: toJpeg(bmp, bmp.width, bmp.height, 1568),
+      w: Math.round(bmp.width * k),
+      h: Math.round(bmp.height * k),
+    };
+    bmp.close?.();
+    progress(
+      'Claude está copiando tu imagen',
+      [
+        'Preparando la imagen',
+        'Midiendo el espacio y modelando cada pieza (puede tardar unos minutos)',
+        'Construyendo en 3D',
+      ],
+      [copy.image],
+    );
+    step(1);
+    const mine = copy,
+      answer = await call('imagen', { imagen: copy.image });
+    if (cancelled || mine !== copy) return;
+    step(2);
+    if (state.walls.length) await snapshot();
+    await showCopy(answer);
+    $('aiProgress').close();
+    $('copyNote').value = '';
+    $('copyStatus').textContent =
+      'Compara las dos vistas. Claude puede revisar las diferencias y corregirlas.';
+    $('copyDialog').showModal();
+    track('ia_imagen');
+    say(`Imagen copiada: ${state.items.length} piezas. Haz clic en cualquiera para editarla.`);
+  } catch (e) {
+    if ($('aiProgress').open) fail(e.message);
+    else say(e.message);
+  }
+};
+$('copyFix').onclick = async () => {
+  $('copyFix').disabled = true;
+  $('copyStatus').textContent =
+    'Claude está comparando las dos vistas… (puede tardar unos minutos)';
+  const mine = copy;
+  try {
+    const answer = await call('imagen', {
+      imagen: mine.image,
+      escena: mine.scene,
+      captura: mine.shot,
+      nota: $('copyNote').value,
+    });
+    // Closed meanwhile: the user may be editing, so their project is left alone.
+    if (!$('copyDialog').open || mine !== copy) return;
+    await showCopy(answer);
+    $('copyNote').value = '';
+    $('copyStatus').textContent = 'Corregido. Con Deshacer vuelves a la versión anterior.';
+  } catch (e) {
+    $('copyStatus').textContent = e.message;
+  } finally {
+    $('copyFix').disabled = false;
+  }
+};
+$('copyClose').onclick = () => $('copyDialog').close();
+
 // --- Describe a home ---------------------------------------------------------------------------------
 $('aiDescribe').onclick = () => {
   $('aiDescribeText').value ||=
@@ -487,9 +589,15 @@ $('aiRender').onclick = async () => {
     const sel = $('aiRoom').value;
     const r = await call('foto', {
       imagen: shot,
+      proporcion: viewer.aspect(),
+      fiel: !!state.look,
+      // Tiles only: a wooden floor keeps the grain it has in the view.
+      piso: state.look?.tile[0] ? state.finishes[0]?.floor : undefined,
       estilo: state.interiorStyle,
       ambiente:
-        sel === 'all' ? 'apartment' : roomName(state.rooms[Number(sel)], state.roomTags) || 'room',
+        sel === 'all' && !state.look
+          ? 'apartment'
+          : roomName(state.rooms[Number(sel) || 0], state.roomTags) || 'room',
     });
     $('renderAfter').src = r.imagen;
     $('renderStatus').textContent = 'Desliza para comparar el 3D con la foto.';

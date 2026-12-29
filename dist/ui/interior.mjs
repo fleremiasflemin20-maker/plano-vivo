@@ -1,6 +1,6 @@
 // Interior design panel: styles, automatic furnishing, finishes per room, furniture
 // catalogue and the editor of the selected piece (also selectable in 3D and in the plan).
-import { CATALOG, defaultSize } from '../furniture3d.mjs';
+import { CATALOG, defaultSize, itemName, itemColor } from '../furniture3d.mjs';
 import {
   STYLES,
   FLOORS,
@@ -14,6 +14,7 @@ import {
   obstaclesFrom,
   withoutRecognizedFurniture,
 } from '../interior.mjs';
+import { meshItem } from '../scene3d.mjs';
 import { inRoom, roomName, roomTitle } from '../pro.mjs';
 import { $, W, D, fmt, say, state, viewer, checkpoint, uid } from './core.mjs';
 import { openDialog } from './pro.mjs';
@@ -194,6 +195,38 @@ export function addItem(kind, at = null) {
   say(CATALOG[kind].name + ' agregado. Arrástralo en el plano con Seleccionar, o gíralo con R.');
 }
 
+/** Pieces modelled in 3D Builds (or any CAD): one STL per material, sharing their axes. */
+$('importPiece').onclick = () => $('pieceFiles').click();
+$('pieceFiles').onchange = async () => {
+  const files = [...$('pieceFiles').files];
+  $('pieceFiles').value = '';
+  if (!files.length) return;
+  try {
+    if (files.reduce((s, f) => s + f.size, 0) > 40e6) throw Error('Los archivos pesan demasiado.');
+    const tones = ['#c9a77c', '#8a6a48', '#d9cbb6', '#5e5e5e', '#ece6dc'],
+      bodies = await Promise.all(
+        files.map(async (f, i) => ({
+          buffer: await f.arrayBuffer(),
+          color: tones[i % tones.length],
+        })),
+      ),
+      piece = meshItem(bodies, { name: files[0].name.replace(/\.stl$/i, '') }),
+      room = selRoom(),
+      p = room ? roomPoint(room) : { x: 0.5, y: 0.5 };
+    checkpoint();
+    const it = { id: uid(), x: p.x, y: p.y, rot: 0, ...piece };
+    state.items.push(it);
+    state.selectedItem = it.id;
+    rebuild();
+    syncEditor();
+    say(
+      `${it.name} importada: ${fmt(it.w)} × ${fmt(it.d)} × ${fmt(it.h)} m. Arrástrala en el plano o gírala con R.`,
+    );
+  } catch (e) {
+    say(e.message);
+  }
+};
+
 // --- Selected piece ------------------------------------------------------------------------
 const selected = () => state.items.find((it) => it.id === state.selectedItem) || null;
 export function selectItem(id) {
@@ -208,11 +241,11 @@ function syncEditor() {
   $('itemEditor').hidden = !it;
   if (!it) return;
   $('interiorPanel').open = true;
-  $('itemName').textContent = CATALOG[it.kind]?.name || 'Mueble';
+  $('itemName').textContent = itemName(it);
   $('itemW').value = it.w;
   $('itemD').value = it.d;
   $('itemH').value = it.h;
-  $('itemColor').value = it.color || CATALOG[it.kind]?.main || '#cccccc';
+  $('itemColor').value = itemColor(it);
   const i = roomOf(it);
   if (i >= 0) $('intRoom').value = i;
 }
@@ -225,9 +258,9 @@ function updateItem(change, save = true) {
   syncEditor();
 }
 for (const [id, key, min, max] of [
-  ['itemW', 'w', 0.1, 8],
-  ['itemD', 'd', 0.1, 8],
-  ['itemH', 'h', 0.01, 4],
+  ['itemW', 'w', 0.01, 12],
+  ['itemD', 'd', 0.01, 12],
+  ['itemH', 'h', 0.01, 8],
 ])
   $(id).onchange = () => {
     const v = Number($(id).value);

@@ -9,6 +9,7 @@ import { runWalkTests } from './test-walk.mjs';
 import { runProTests } from './test-pro.mjs';
 import { runAnalyticsTests } from './test-analytics.mjs';
 import { runInteriorTests } from './test-interior.mjs';
+import { runSceneTests } from './test-scene3d.mjs';
 const wall = (x1, y1, x2, y2, type = 'wall') => ({
   a: { x: x1, y: y1 },
   b: { x: x2, y: y2 },
@@ -258,6 +259,7 @@ runProTests();
 await runWorkerTests();
 await runAnalyticsTests();
 await runInteriorTests();
+await runSceneTests();
 console.log(
   'Geometry, quantities, legacy import, DXF, blank image, reconstruction, plan recognition, walkthrough, professional tools, suggestions, usage statistics, interior design, AI and sharing checks passed.',
 );

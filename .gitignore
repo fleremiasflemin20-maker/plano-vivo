@@ -19,3 +19,5 @@ marketing/
 # Wrangler local secrets and state
 .dev.vars
 .wrangler/
+
+node_modules/
